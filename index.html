@@ -1,0 +1,587 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>へやキャラAR</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;800&display=swap">
+<style>
+/* 1画面の操作パネル：上に名前と状態、まん中にキャラの試し画面、下にボタン表。夜の部屋をイメージした単一の暗い配色 */
+:root {
+  --bg: #1b1d24;
+  --panel: #252832;
+  --line: #3a3e4b;
+  --fg: #eef0f5;
+  --muted: #a8adbb;
+  --accent: #ffb547;   /* キャラのシャツと同じ色 */
+  --accent-ink: #2a1c00;
+  --ok: #6fd39a;
+  --ng: #ff8a7a;
+  --font-display: "M PLUS Rounded 1c", "Hiragino Maru Gothic ProN", "Hiragino Sans", "Yu Gothic", sans-serif;
+  --font-body: "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", "Meiryo", system-ui, sans-serif;
+  color-scheme: dark;
+}
+html, body { background: var(--bg); color: var(--fg); }
+body {
+  font-family: var(--font-body);
+  font-size: 16px;
+  line-height: 1.7;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 20px 40px;
+}
+.wrap { max-width: 880px; margin: 0 auto; display: grid; gap: 20px; }
+header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+h1 { font-family: var(--font-display); font-weight: 800; font-size: 2rem; margin: 0; letter-spacing: 0.02em; text-wrap: balance; }
+h1 small { display: block; font-size: 0.95rem; font-weight: 500; color: var(--muted); letter-spacing: 0; }
+h2 { font-family: var(--font-display); font-size: 1.2rem; margin: 0 0 8px; }
+.status { display: grid; gap: 4px; font-size: 0.95rem; }
+.pill { display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); }
+.pill::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+.pill.ok::before { background: var(--ok); }
+.pill.ng::before { background: var(--ng); }
+#stage { position: relative; width: 100%; aspect-ratio: 16 / 10; max-height: 60vh; border-radius: 14px; overflow: hidden; background: #2b2f3a; border: 1px solid var(--line); }
+#stage canvas { display: block; width: 100% !important; height: 100% !important; }
+.stage-hint { position: absolute; left: 12px; bottom: 10px; font-size: 0.85rem; color: var(--muted); background: rgba(27,29,36,0.75); padding: 2px 10px; border-radius: 8px; }
+.go { display: flex; flex-wrap: wrap; gap: 12px; }
+button { font: inherit; cursor: pointer; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); padding: 10px 16px; }
+button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+.big { font-family: var(--font-display); font-weight: 800; font-size: 1.25rem; padding: 16px 28px; background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.mini { display: flex; flex-wrap: wrap; gap: 8px; }
+.mini button { padding: 6px 12px; font-size: 0.95rem; }
+.note { color: var(--muted); font-size: 0.95rem; margin: 0; }
+.msg { margin: 0; padding: 10px 14px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); }
+.msg[data-kind="ng"] { border-color: var(--ng); }
+.table-wrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; min-width: 420px; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 500; font-size: 0.9rem; }
+td:first-child { white-space: nowrap; font-weight: 700; }
+kbd { font-family: inherit; padding: 0 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto; } }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header>
+    <h1>へやキャラAR<small>Quest 2 で、自分の部屋にキャラクターを出して動かす試作</small></h1>
+    <div class="status" aria-live="polite">
+      <span id="st-xr" class="pill">WebXR：確認中…</span>
+      <span id="st-ar" class="pill">AR（部屋が見える）：確認中…</span>
+    </div>
+  </header>
+
+  <div class="go">
+    <button id="btn-ar" class="big" disabled>ARで始める（部屋に出す）</button>
+    <button id="btn-vr" disabled>VRで始める（仮想の部屋）</button>
+  </div>
+  <p id="msg" class="msg">Quest 2 のブラウザで開くと、上のボタンが押せるようになります。</p>
+
+  <div id="stage"><span class="stage-hint">試し画面：矢印キーで歩く／<kbd>Space</kbd>ジャンプ／<kbd>W</kbd>手をふる／<kbd>D</kbd>ダンス</span></div>
+  <div class="mini" aria-label="試し画面の操作">
+    <button id="p-jump">ジャンプ</button>
+    <button id="p-wave">手をふる</button>
+    <button id="p-dance">ダンス</button>
+    <button id="p-walk">歩かせる</button>
+  </div>
+
+  <section>
+    <h2>Quest 2 のコントローラー操作</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>ボタン</th><th>キャラの動き</th></tr></thead>
+        <tbody>
+          <tr><td>スティック（左右どちらでも）</td><td>倒した方向へ歩く（自分の向きが基準）</td></tr>
+          <tr><td>人さし指のトリガー</td><td>コントローラーの線で床を指して引くと、そこまで歩いていく</td></tr>
+          <tr><td>A（右手）</td><td>ジャンプ</td></tr>
+          <tr><td>B（右手）</td><td>手をふる</td></tr>
+          <tr><td>X（左手）</td><td>ダンス</td></tr>
+          <tr><td>Y（左手）</td><td>自分の目の前に呼ぶ</td></tr>
+          <tr><td>中指のグリップ</td><td>右で大きく、左で小さく</td></tr>
+          <tr><td>左スティックを押しこむ</td><td>左手の説明パネルを出す／消す</td></tr>
+          <tr><td>Meta（∞）ボタン</td><td>終わる（ブラウザに戻る）</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">Quest 2 のパススルー（部屋の見え方）は白黒です。キャラはカラーで重なって見えます。</p>
+  </section>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function () {
+  "use strict";
+  const $ = (s) => document.querySelector(s);
+  const stage = $("#stage");
+  const msg = $("#msg");
+  const say = (t, kind) => { msg.textContent = t; msg.dataset.kind = kind || ""; };
+
+  if (!window.THREE) { say("3D表示の部品を読み込めませんでした。ページを開き直してください。", "ng"); return; }
+
+  // ---------- 3D の土台 ----------
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.xr.enabled = true;
+  renderer.xr.setReferenceSpaceType("local-floor");
+  renderer.setClearColor(0x2b2f3a, 1);
+  stage.prepend(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(45, 16 / 10, 0.05, 50);
+  camera.position.set(0, 1.0, 2.4);
+  camera.lookAt(0, 0.3, 0);
+
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8a90a0, 1.0));
+  const sun = new THREE.DirectionalLight(0xffffff, 0.75);
+  sun.position.set(1.2, 3, 2);
+  scene.add(sun);
+
+  // 試し画面とVRだけで見せる床
+  const floorGroup = new THREE.Group();
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(3, 48), new THREE.MeshStandardMaterial({ color: 0x3a3f4d, roughness: 1 }));
+  floor.rotation.x = -Math.PI / 2;
+  floorGroup.add(floor);
+  const grid = new THREE.GridHelper(6, 24, 0x555b6b, 0x474c5a);
+  grid.position.y = 0.001;
+  floorGroup.add(grid);
+  scene.add(floorGroup);
+
+  // ---------- キャラクター（ちびキャラ） ----------
+  const M = (c, o) => new THREE.MeshStandardMaterial(Object.assign({ color: c, roughness: 0.6, metalness: 0 }, o || {}));
+  const SKIN = 0xffe0c8, HAIR = 0x4a3328, SHIRT = 0xffb547, PANTS = 0x34406b;
+
+  function limb(len, rad, color, endColor) {
+    const g = new THREE.Group();
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad * 0.9, len, 12), M(color));
+    m.position.y = -len / 2;
+    g.add(m);
+    const end = new THREE.Mesh(new THREE.SphereGeometry(rad * 1.3, 14, 10), M(endColor));
+    end.position.y = -len;
+    g.add(end);
+    return g;
+  }
+
+  const chara = new THREE.Group();   // 足もとが原点、+Z が前
+  const body = new THREE.Group();
+  chara.add(body);
+
+  const legL = limb(0.2, 0.05, PANTS, 0x5a3b2a); legL.position.set(-0.07, 0.265, 0); body.add(legL);
+  const legR = limb(0.2, 0.05, PANTS, 0x5a3b2a); legR.position.set(0.07, 0.265, 0); body.add(legR);
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.16, 0.26, 24), M(SHIRT));
+  torso.position.y = 0.39; body.add(torso);
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.022, 10, 24), M(0xffffff));
+  collar.rotation.x = Math.PI / 2; collar.position.y = 0.52; body.add(collar);
+  const armL = limb(0.19, 0.04, SHIRT, SKIN); armL.position.set(-0.165, 0.5, 0); body.add(armL);
+  const armR = limb(0.19, 0.04, SHIRT, SKIN); armR.position.set(0.165, 0.5, 0); body.add(armR);
+
+  const head = new THREE.Group();
+  head.position.y = 0.77;
+  body.add(head);
+  head.add(new THREE.Mesh(new THREE.SphereGeometry(0.24, 32, 24), M(SKIN)));
+  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.255, 32, 16, 0, Math.PI * 2, 0, Math.PI * 0.56), M(HAIR));
+  hair.rotation.x = -0.42; hair.position.y = 0.01;
+  head.add(hair);
+  const tuft = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.014, 8, 20, Math.PI * 1.3), M(HAIR));
+  tuft.position.set(0.02, 0.26, 0.02); tuft.rotation.set(0, 0.4, 0.6);
+  head.add(tuft);
+  const eyeMat = M(0x1d1a22, { roughness: 0.3 });
+  const shineMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const eyes = [];
+  [-1, 1].forEach((s) => {
+    const e = new THREE.Group();
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.034, 16, 12), eyeMat);
+    ball.scale.set(1, 1.35, 0.6);
+    e.add(ball);
+    const sh = new THREE.Mesh(new THREE.SphereGeometry(0.011, 8, 6), shineMat);
+    sh.position.set(0.01, 0.016, 0.018);
+    e.add(sh);
+    e.position.set(0.085 * s, -0.01, 0.214);
+    head.add(e);
+    eyes.push(e);
+    const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.032, 12, 8), new THREE.MeshBasicMaterial({ color: 0xff9aa8, transparent: true, opacity: 0.55 }));
+    cheek.scale.set(1, 0.7, 0.25);
+    cheek.position.set(0.14 * s, -0.065, 0.182);
+    head.add(cheek);
+  });
+  const mouth = new THREE.Mesh(new THREE.TorusGeometry(0.026, 0.007, 8, 16, Math.PI), M(0x7a3a3a));
+  mouth.rotation.z = Math.PI; mouth.position.set(0, -0.075, 0.222);
+  head.add(mouth);
+
+  scene.add(chara);
+
+  // 床の影（ジャンプしても床に残る）
+  const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.2, 32), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.32, depthWrite: false }));
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.y = 0.003;
+  scene.add(shadow);
+
+  // 行き先の印
+  const marker = new THREE.Mesh(new THREE.RingGeometry(0.07, 0.1, 32), new THREE.MeshBasicMaterial({ color: SHIRT, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide }));
+  marker.rotation.x = -Math.PI / 2;
+  marker.position.y = 0.004;
+  marker.visible = false;
+  scene.add(marker);
+
+  // ---------- キャラの状態と動き ----------
+  const st = {
+    pos: new THREE.Vector3(0, 0, 0), yaw: 0, y: 0, vy: 0,
+    target: null, action: null, actionT: 0, walkT: 0, speed: 0,
+    scale: 0.6, scaleGoal: 0.6, t: 0, blinkT: 2,
+  };
+  const WALK = 0.9; // m/秒（大きさ1のとき）
+
+  function lerpAngle(a, b, k) {
+    let d = b - a;
+    while (d > Math.PI) d -= Math.PI * 2;
+    while (d < -Math.PI) d += Math.PI * 2;
+    return a + d * k;
+  }
+
+  const act = {
+    jump() { if (st.y <= 0.0001) { st.vy = 2.4; } },
+    wave() { st.action = "wave"; st.actionT = 0; },
+    dance() { st.action = "dance"; st.actionT = 0; st.target = null; },
+    walkTo(p) { st.target = new THREE.Vector3(p.x, 0, p.z); marker.position.x = p.x; marker.position.z = p.z; marker.visible = true; },
+    bigger() { st.scaleGoal = Math.min(2.0, st.scaleGoal * 1.25); },
+    smaller() { st.scaleGoal = Math.max(0.25, st.scaleGoal / 1.25); },
+  };
+
+  const tmpV = new THREE.Vector3();
+  function updateChara(dt, move, viewerPos) {
+    st.t += dt;
+    const sizeK = st.scale / 0.6;
+    const mv = new THREE.Vector3();
+    if (move && move.lengthSq() > 0.01) {
+      mv.copy(move);
+      st.target = null; marker.visible = false;
+      if (st.action === "dance") st.action = null;
+    } else if (st.target) {
+      tmpV.copy(st.target).sub(st.pos); tmpV.y = 0;
+      const L = tmpV.length();
+      if (L < 0.04) { st.target = null; marker.visible = false; }
+      else mv.copy(tmpV.divideScalar(L)).multiplyScalar(Math.min(1, L / 0.25));
+    }
+    const m = Math.min(1, mv.length());
+    st.pos.addScaledVector(mv, WALK * sizeK * dt);
+
+    // 向き
+    if (st.action === "dance") {
+      st.yaw += dt * Math.PI * 2 / 1.1;
+    } else if (m > 0.05) {
+      st.yaw = lerpAngle(st.yaw, Math.atan2(mv.x, mv.z), 1 - Math.exp(-dt * 10));
+    } else if (viewerPos) {
+      st.yaw = lerpAngle(st.yaw, Math.atan2(viewerPos.x - st.pos.x, viewerPos.z - st.pos.z), 1 - Math.exp(-dt * 2.5));
+    }
+    st.speed += (m - st.speed) * (1 - Math.exp(-dt * 10));
+
+    // ジャンプ
+    if (st.vy !== 0 || st.y > 0) {
+      st.vy -= 9.8 * dt;
+      st.y += st.vy * dt * sizeK;
+      if (st.y <= 0) { st.y = 0; st.vy = 0; }
+    }
+
+    // 大きさ
+    st.scale += (st.scaleGoal - st.scale) * (1 - Math.exp(-dt * 8));
+
+    // 歩きの手足
+    st.walkT += dt * (5 + 7 * st.speed);
+    const sw = Math.sin(st.walkT) * 0.75 * st.speed;
+    legL.rotation.x = sw; legR.rotation.x = -sw;
+    armL.rotation.set(-sw * 0.8, 0, -0.15);
+    armR.rotation.set(sw * 0.8, 0, 0.15);
+    body.position.y = Math.abs(Math.sin(st.walkT)) * 0.035 * st.speed + Math.sin(st.t * 2.2) * 0.004;
+    head.rotation.set(0, 0, Math.sin(st.t * 1.3) * 0.04);
+    body.rotation.y = 0;
+
+    // 空中では足をたたむ
+    if (st.y > 0.01) { legL.rotation.x = -0.5; legR.rotation.x = 0.3; armL.rotation.z = -1.2; armR.rotation.z = 1.2; }
+
+    // 動作
+    if (st.action) {
+      st.actionT += dt;
+      const a = st.actionT;
+      if (st.action === "wave") {
+        armR.rotation.set(0, 0, 2.6 + Math.sin(a * 14) * 0.35);
+        head.rotation.z = 0.12;
+        if (a > 2.0) st.action = null;
+      } else if (st.action === "dance") {
+        armL.rotation.set(0, 0, -2.5 + Math.sin(a * 12) * 0.3);
+        armR.rotation.set(0, 0, 2.5 + Math.sin(a * 12 + 1) * 0.3);
+        body.position.y = Math.abs(Math.sin(a * 6)) * 0.06;
+        legL.rotation.x = Math.sin(a * 12) * 0.3; legR.rotation.x = -Math.sin(a * 12) * 0.3;
+        head.rotation.z = Math.sin(a * 6) * 0.2;
+        if (a > 2.4) st.action = null;
+      }
+    }
+
+    // まばたき
+    st.blinkT -= dt;
+    const blink = st.blinkT < 0.12 && st.blinkT > 0 ? 0.15 : 1;
+    eyes.forEach((e) => { e.scale.y = blink; });
+    if (st.blinkT <= 0) st.blinkT = 2 + Math.random() * 3;
+
+    chara.position.set(st.pos.x, st.y, st.pos.z);
+    chara.rotation.y = st.yaw;
+    chara.scale.setScalar(st.scale);
+    shadow.position.x = st.pos.x; shadow.position.z = st.pos.z;
+    const sh = Math.max(0.4, 1 - st.y * 1.5);
+    shadow.scale.setScalar(st.scale / 0.6 * sh);
+    marker.scale.setScalar(1 + Math.sin(st.t * 6) * 0.08);
+  }
+
+  // ---------- 試し画面（パソコン・スマホ） ----------
+  const keys = {};
+  window.addEventListener("keydown", (e) => {
+    if (renderer.xr.isPresenting) return;
+    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " "].includes(e.key)) e.preventDefault();
+    keys[e.key] = true;
+    if (e.key === " ") act.jump();
+    if (e.key === "w" || e.key === "W") act.wave();
+    if (e.key === "d" || e.key === "D") act.dance();
+  });
+  window.addEventListener("keyup", (e) => { keys[e.key] = false; });
+  $("#p-jump").onclick = act.jump;
+  $("#p-wave").onclick = act.wave;
+  $("#p-dance").onclick = act.dance;
+  $("#p-walk").onclick = () => {
+    const a = Math.random() * Math.PI * 2, r = 0.4 + Math.random() * 0.6;
+    act.walkTo({ x: Math.cos(a) * r, z: Math.sin(a) * r * 0.7 });
+  };
+
+  function resize() {
+    if (renderer.xr.isPresenting) return;
+    const w = stage.clientWidth, h = stage.clientHeight;
+    if (!w || !h) return;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  }
+  if (window.ResizeObserver) new ResizeObserver(resize).observe(stage);
+  window.addEventListener("resize", resize);
+  resize();
+
+  // ---------- Quest のコントローラー ----------
+  const controllers = [];
+  const raycaster = new THREE.Raycaster();
+  const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  const rotM = new THREE.Matrix4();
+
+  function makeGuideTexture() {
+    const c = document.createElement("canvas");
+    c.width = 512; c.height = 360;
+    const g = c.getContext("2d");
+    g.fillStyle = "rgba(27,29,36,0.88)";
+    g.beginPath(); g.roundRect ? g.roundRect(0, 0, 512, 360, 28) : g.rect(0, 0, 512, 360); g.fill();
+    g.fillStyle = "#ffb547";
+    g.font = "bold 34px sans-serif";
+    g.fillText("へやキャラ 操作", 26, 52);
+    g.fillStyle = "#eef0f5";
+    g.font = "26px sans-serif";
+    [
+      "スティック　歩く",
+      "トリガー　　指した床へ行く",
+      "A ジャンプ　 B 手をふる",
+      "X ダンス　　 Y 目の前に呼ぶ",
+      "グリップ　　右:大きく 左:小さく",
+      "左スティック押しこみ　この表示",
+    ].forEach((t, i) => g.fillText(t, 26, 104 + i * 42));
+    const tex = new THREE.CanvasTexture(c);
+    return tex;
+  }
+  const guide = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.14), new THREE.MeshBasicMaterial({ map: makeGuideTexture(), transparent: true, depthTest: false }));
+  guide.renderOrder = 10;
+  guide.position.set(0, 0.11, -0.05);
+  guide.rotation.x = -0.6;
+
+  for (let i = 0; i < 2; i++) {
+    const ctl = renderer.xr.getController(i);
+    const lineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -1)]);
+    const line = new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: SHIRT, transparent: true, opacity: 0.8 }));
+    line.scale.z = 3;
+    ctl.add(line);
+    const dot = new THREE.Mesh(new THREE.RingGeometry(0.02, 0.035, 24), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, depthWrite: false, side: THREE.DoubleSide }));
+    dot.rotation.x = -Math.PI / 2;
+    dot.visible = false;
+    scene.add(dot);
+    ctl.userData = { line, dot, src: null };
+    ctl.addEventListener("connected", (e) => {
+      ctl.userData.src = e.data;
+      if (e.data && e.data.handedness === "left") ctl.add(guide);
+    });
+    ctl.addEventListener("disconnected", () => { ctl.userData.src = null; if (guide.parent === ctl) ctl.remove(guide); });
+    ctl.addEventListener("selectstart", () => {
+      const hit = floorHit(ctl);
+      if (hit) { act.walkTo(hit); buzz(ctl.userData.src, 0.3, 40); }
+    });
+    scene.add(ctl);
+    controllers.push(ctl);
+  }
+
+  function floorHit(ctl) {
+    rotM.identity().extractRotation(ctl.matrixWorld);
+    raycaster.ray.origin.setFromMatrixPosition(ctl.matrixWorld);
+    raycaster.ray.direction.set(0, 0, -1).applyMatrix4(rotM);
+    const p = new THREE.Vector3();
+    return raycaster.ray.intersectPlane(floorPlane, p) && p.distanceTo(raycaster.ray.origin) < 8 ? p : null;
+  }
+
+  function buzz(src, power, ms) {
+    try {
+      const h = src && src.gamepad && src.gamepad.hapticActuators && src.gamepad.hapticActuators[0];
+      if (h && h.pulse) h.pulse(power, ms);
+    } catch (e) { /* 振動なしでも動く */ }
+  }
+
+  const prevBtn = {};
+  function pressed(src, idx) {
+    const gp = src.gamepad;
+    const now = !!(gp.buttons[idx] && gp.buttons[idx].pressed);
+    const key = src.handedness + idx;
+    const was = !!prevBtn[key];
+    prevBtn[key] = now;
+    return now && !was;
+  }
+
+  const fwd = new THREE.Vector3(), right = new THREE.Vector3(), headPos = new THREE.Vector3();
+  function xrInput() {
+    const move = new THREE.Vector3();
+    const session = renderer.xr.getSession();
+    if (!session) return move;
+    camera.getWorldDirection(fwd); fwd.y = 0;
+    if (fwd.lengthSq() < 1e-4) fwd.set(0, 0, -1);
+    fwd.normalize();
+    right.set(-fwd.z, 0, fwd.x);
+    for (const src of session.inputSources) {
+      const gp = src.gamepad;
+      if (!gp) continue;
+      const ax = gp.axes.length >= 4 ? gp.axes[2] : (gp.axes[0] || 0);
+      const ay = gp.axes.length >= 4 ? gp.axes[3] : (gp.axes[1] || 0);
+      if (Math.abs(ax) > 0.15 || Math.abs(ay) > 0.15) {
+        move.addScaledVector(right, ax).addScaledVector(fwd, -ay);
+      }
+      if (src.handedness === "right") {
+        if (pressed(src, 4)) { act.jump(); buzz(src, 0.4, 50); }
+        if (pressed(src, 5)) { act.wave(); buzz(src, 0.3, 40); }
+        if (pressed(src, 1)) { act.bigger(); buzz(src, 0.2, 30); }
+      } else if (src.handedness === "left") {
+        if (pressed(src, 4)) { act.dance(); buzz(src, 0.4, 50); }
+        if (pressed(src, 5)) { callHere(); buzz(src, 0.3, 40); }
+        if (pressed(src, 1)) { act.smaller(); buzz(src, 0.2, 30); }
+        if (pressed(src, 3)) { guide.visible = !guide.visible; }
+      }
+    }
+    return move.length() > 1 ? move.normalize() : move;
+  }
+
+  function callHere() {
+    camera.getWorldPosition(headPos);
+    camera.getWorldDirection(fwd); fwd.y = 0;
+    if (fwd.lengthSq() < 1e-4) fwd.set(0, 0, -1);
+    fwd.normalize();
+    act.walkTo({ x: headPos.x + fwd.x * 0.9, z: headPos.z + fwd.z * 0.9 });
+  }
+
+  // ---------- 開始と終了 ----------
+  let xrFrames = 0;
+  async function startXR(mode) {
+    try {
+      const session = await navigator.xr.requestSession(mode, { optionalFeatures: ["local-floor", "bounded-floor"] });
+      await renderer.xr.setSession(session);
+      xrFrames = 0;
+      if (mode === "immersive-ar") {
+        floorGroup.visible = false;
+        renderer.setClearColor(0x000000, 0);
+      } else {
+        floorGroup.visible = true;
+        renderer.setClearColor(0x22252e, 1);
+      }
+      session.addEventListener("end", () => {
+        floorGroup.visible = true;
+        renderer.setClearColor(0x2b2f3a, 1);
+        controllers.forEach((c) => { c.userData.dot.visible = false; });
+        st.pos.set(0, 0, 0); st.target = null; marker.visible = false;
+        camera.position.set(0, 1.0, 2.4); camera.lookAt(0, 0.3, 0);
+        resize();
+        say("終わりました。もう一度はボタンを押してください。");
+      });
+      say(mode === "immersive-ar" ? "AR中です。Metaボタンで終わります。" : "VR中です。Metaボタンで終わります。");
+    } catch (e) {
+      say("始められませんでした（" + (e && e.message ? e.message : e) + "）。Quest の設定や、ページの開き方を確認してください。", "ng");
+    }
+  }
+  $("#btn-ar").onclick = () => startXR("immersive-ar");
+  $("#btn-vr").onclick = () => startXR("immersive-vr");
+
+  async function checkSupport() {
+    const sx = $("#st-xr"), sa = $("#st-ar");
+    if (!("xr" in navigator)) {
+      sx.textContent = "WebXR：このブラウザは非対応"; sx.className = "pill ng";
+      sa.textContent = "AR（部屋が見える）：使えない"; sa.className = "pill ng";
+      say("このブラウザではARは動きません。Quest 2 の「Browser」アプリで開いてください。下の試し画面では、キャラの動きだけ確かめられます。");
+      return;
+    }
+    sx.textContent = "WebXR：あり"; sx.className = "pill ok";
+    let ar = false, vr = false, err = "";
+    try { ar = await navigator.xr.isSessionSupported("immersive-ar"); } catch (e) { err = e.name || String(e); }
+    try { vr = await navigator.xr.isSessionSupported("immersive-vr"); } catch (e) { err = err || e.name || String(e); }
+    sa.textContent = "AR（部屋が見える）：" + (ar ? "使える" : "使えない");
+    sa.className = "pill " + (ar ? "ok" : "ng");
+    $("#btn-ar").disabled = !ar;
+    $("#btn-vr").disabled = !vr;
+    if (ar) say("準備できました。「ARで始める」を押してください。");
+    else if (vr) say("VRは使えますが、ARが使えません。Quest のブラウザを最新にして、もう一度開いてください。");
+    else if (err) say("この画面の中ではXRが止められています（" + err + "）。", "ng");
+    else say("この機器ではAR/VRが使えません。下の試し画面でキャラの動きだけ確かめられます。");
+  }
+  checkSupport();
+
+  // ---------- 毎フレーム ----------
+  const clock = new THREE.Clock();
+  const viewer = new THREE.Vector3();
+  renderer.setAnimationLoop(() => {
+    const dt = Math.min(clock.getDelta(), 0.05);
+    let move = new THREE.Vector3();
+    if (renderer.xr.isPresenting) {
+      xrFrames++;
+      camera.getWorldPosition(viewer);
+      if (xrFrames === 4) {
+        // 最初に、目の前 1.3m の床に出す
+        camera.getWorldDirection(fwd); fwd.y = 0;
+        if (fwd.lengthSq() < 1e-4) fwd.set(0, 0, -1);
+        fwd.normalize();
+        st.pos.set(viewer.x + fwd.x * 1.3, 0, viewer.z + fwd.z * 1.3);
+        st.yaw = Math.atan2(viewer.x - st.pos.x, viewer.z - st.pos.z);
+        act.wave();
+      }
+      move = xrInput();
+      controllers.forEach((c) => {
+        const d = c.userData.dot;
+        if (!c.userData.src) { d.visible = false; return; }
+        const hit = floorHit(c);
+        d.visible = !!hit;
+        if (hit) d.position.set(hit.x, 0.005, hit.z);
+      });
+    } else {
+      if (keys.ArrowUp) move.z -= 1;
+      if (keys.ArrowDown) move.z += 1;
+      if (keys.ArrowLeft) move.x -= 1;
+      if (keys.ArrowRight) move.x += 1;
+      if (move.lengthSq() > 1) move.normalize();
+      viewer.copy(camera.position);
+      // 試し画面では床からはみ出さない
+      st.pos.x = THREE.MathUtils.clamp(st.pos.x, -1.6, 1.6);
+      st.pos.z = THREE.MathUtils.clamp(st.pos.z, -1.4, 1.0);
+    }
+    updateChara(dt, move, viewer);
+    renderer.render(scene, camera);
+  });
+})();
+</script>
+</body>
+</html>
